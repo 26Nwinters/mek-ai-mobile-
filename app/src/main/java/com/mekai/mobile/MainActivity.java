@@ -1,6 +1,9 @@
 package com.mekai.mobile;
 
 import android.app.Activity;
+import android.hardware.biometrics.BiometricManager;
+import android.hardware.biometrics.BiometricPrompt;
+import android.os.CancellationSignal;
 import android.content.ComponentName;
 import android.os.UserHandle;
 import android.graphics.Insets;
@@ -137,6 +140,117 @@ public class MainActivity extends Activity {
     private static final String TAG = "MEKMobile";
     private static final String HOME = "file:///android_asset/index.html";
     private boolean torchOn=false;
+    // Keep app-lock state native, independent of the WebView's editable layout.
+    private static final String APP_LOCK_KEY = "mek_locked_packages_v1";
+    private boolean biometricPromptActive = false;
+    private CancellationSignal activeBiometricCancellation;
+
+    private static boolean validPackage(String pkg) {
+        return pkg != null && pkg.matches("[a-zA-Z0-9_.]{3,180}");
+    }
+
+    private HashSet<String> lockedPackages() {
+        return new HashSet<>(getPreferences(MODE_PRIVATE)
+            .getStringSet(APP_LOCK_KEY,Collections.emptySet()));
+    }
+
+    private boolean packageLocked(String pkg) {
+        return validPackage(pkg) && lockedPackages().contains(pkg);
+    }
+
+    private boolean biometricsReady() {
+        try {
+            BiometricManager manager = getSystemService(BiometricManager.class);
+            return manager != null && manager.canAuthenticate(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                == BiometricManager.BIOMETRIC_SUCCESS;
+        } catch (Exception e) {
+            Log.w(TAG,"Biometric capability check failed",e);
+            return false;
+        }
+    }
+
+    private void appLockEvent(String pkg,String status) {
+        callback("window.mekAppLockStatus && window.mekAppLockStatus("+
+            JSONObject.quote(pkg)+","+JSONObject.quote(status)+")");
+    }
+
+    // One system prompt per protected launch; cancelling never opens the app.
+    private void requireBiometric(String title,Runnable granted,Runnable rejected) {
+        if(biometricPromptActive || !biometricsReady()) {
+            rejected.run();
+            return;
+        }
+        biometricPromptActive=true;
+        final java.util.concurrent.atomic.AtomicBoolean completed =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+        Runnable deny = () -> {
+            if(completed.compareAndSet(false,true)) {
+                biometricPromptActive=false;
+                activeBiometricCancellation=null;
+                rejected.run();
+            }
+        };
+        try {
+            BiometricPrompt prompt = new BiometricPrompt.Builder(this)
+                .setTitle(title)
+                .setSubtitle("Use your fingerprint or enrolled strong biometric")
+                .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                .setNegativeButton("Cancel",getMainExecutor(),(dialog,which)->deny.run())
+                .build();
+            CancellationSignal signal = new CancellationSignal();
+            activeBiometricCancellation=signal;
+            prompt.authenticate(signal,getMainExecutor(),
+                new BiometricPrompt.AuthenticationCallback() {
+                    @Override public void onAuthenticationSucceeded(
+                        BiometricPrompt.AuthenticationResult result) {
+                        if(completed.compareAndSet(false,true)) {
+                            biometricPromptActive=false;
+                            activeBiometricCancellation=null;
+                            granted.run();
+                        }
+                    }
+                    @Override public void onAuthenticationError(int code,CharSequence message) {
+                        deny.run();
+                    }
+                });
+        } catch (Exception e) {
+            Log.w(TAG,"Could not show biometric prompt",e);
+            deny.run();
+        }
+    }
+
+    private String appLabel(String pkg) {
+        try {
+            PackageManager pm=getPackageManager();
+            return pm.getApplicationLabel(pm.getApplicationInfo(pkg,0)).toString();
+        } catch (Exception e) { return "application"; }
+    }
+
+    private void launchWithAppLock(Intent intent) {
+        if(intent==null)return;
+        ComponentName target=intent.getComponent();
+        if(target==null) {
+            try {
+                ResolveInfo resolved=getPackageManager().resolveActivity(
+                    intent,PackageManager.MATCH_DEFAULT_ONLY);
+                if(resolved!=null && resolved.activityInfo!=null)
+                    target=new ComponentName(resolved.activityInfo.packageName,
+                        resolved.activityInfo.name);
+            }catch(Exception ignored){}
+        }
+        String pkg=target==null?null:target.getPackageName();
+        if(packageLocked(pkg)) {
+            if(!biometricsReady()) {
+                android.widget.Toast.makeText(this,
+                    "Set up a strong biometric in Android Settings to unlock this app",
+                    android.widget.Toast.LENGTH_LONG).show();
+                return;
+            }
+            requireBiometric("Unlock "+appLabel(pkg),()->safeStart(intent),()->{});
+        }else safeStart(intent);
+    }
+
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -245,6 +359,7 @@ public class MainActivity extends Activity {
             if (stage != null) stage.removeView(view);
         }
         widgetViews.clear();lastWidgetSizes.clear();reportedWidgetStatuses.clear();
+        if(activeBiometricCancellation!=null)activeBiometricCancellation.cancel();
         appExecutor.shutdownNow();
         iconExecutor.shutdownNow();
         if (web != null) {
@@ -810,6 +925,58 @@ public class MainActivity extends Activity {
             runOnUiThread(()->safeStart(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                 Uri.parse("package:"+pkg))));
         }
+        @JavascriptInterface public void requestAppLockCatalog() {
+            appExecutor.execute(() -> {
+                try {
+                    JSONArray apps=new JSONArray(getApps());
+                    HashSet<String> locked=lockedPackages();
+                    for(int i=0;i<apps.length();i++) {
+                        JSONObject app=apps.optJSONObject(i);
+                        if(app!=null)app.put("locked",locked.contains(app.optString("pkg","")));
+                    }
+                    JSONObject result=new JSONObject();
+                    result.put("available",biometricsReady());
+                    result.put("apps",apps);
+                    result.put("lockedCount",locked.size());
+                    String payload=result.toString();
+                    runOnUiThread(()->callback(
+                        "window.mekAppLockCatalogReady && window.mekAppLockCatalogReady("+
+                        JSONObject.quote(payload)+")"));
+                }catch(Exception e){Log.w(TAG,"App lock catalog unavailable",e);}
+            });
+        }
+
+        @JavascriptInterface public void setAppLock(String pkg,boolean enabled) {
+            if(!validPackage(pkg))return;
+            runOnUiThread(()->{
+                if(!biometricsReady()) {
+                    appLockEvent(pkg,"unavailable");
+                    return;
+                }
+                HashSet<String> locked=lockedPackages();
+                if(enabled) {
+                    // Only installed, directly launchable apps can be added.
+                    if(getPackageManager().getLaunchIntentForPackage(pkg)==null) {
+                        appLockEvent(pkg,"unavailable");
+                        return;
+                    }
+                    locked.add(pkg);
+                    getPreferences(MODE_PRIVATE).edit()
+                        .putStringSet(APP_LOCK_KEY,locked).apply();
+                    appLockEvent(pkg,"enabled");
+                }else if(locked.contains(pkg)) {
+                    // Confirm ownership again before turning protection off.
+                    requireBiometric("Remove app lock for "+appLabel(pkg),()->{
+                        HashSet<String> current=lockedPackages();
+                        current.remove(pkg);
+                        getPreferences(MODE_PRIVATE).edit()
+                            .putStringSet(APP_LOCK_KEY,current).apply();
+                        appLockEvent(pkg,"disabled");
+                    },()->appLockEvent(pkg,"cancelled"));
+                }else appLockEvent(pkg,"disabled");
+            });
+        }
+
 
         @JavascriptInterface public void copyText(String value) {
             if(value==null||value.length()>1500000)return;
@@ -1038,38 +1205,40 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface public void launchApp(String pkg) {
-            if (pkg == null || pkg.isEmpty()) return;
-            // Only packages with an exposed launch intent can be started.
-            Intent intent = getPackageManager().getLaunchIntentForPackage(pkg);
-            if (intent != null) runOnUiThread(() -> safeStart(intent));
+            if (!validPackage(pkg)) return;
+            // Check the native lock immediately before launching, not in JS.
+            runOnUiThread(() -> {
+                Intent intent = getPackageManager().getLaunchIntentForPackage(pkg);
+                if (intent != null) launchWithAppLock(intent);
+            });
         }
 
         @JavascriptInterface public void openDefault(String kind) {
             runOnUiThread(() -> {
                 switch (kind) {
-                    case "phone": safeStart(new Intent(Intent.ACTION_DIAL)); break;
-                    case "camera": safeStart(new Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)); break;
+                    case "phone": launchWithAppLock(new Intent(Intent.ACTION_DIAL)); break;
+                    case "camera": launchWithAppLock(new Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)); break;
                     case "messages":
                         Intent msg = new Intent(Intent.ACTION_MAIN);
                         msg.addCategory(Intent.CATEGORY_APP_MESSAGING);
-                        safeStart(msg); break;
-                    case "browser": safeStart(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com"))); break;
+                        launchWithAppLock(msg); break;
+                    case "browser": launchWithAppLock(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com"))); break;
                     case "calendar":
                         Intent cal=new Intent(Intent.ACTION_MAIN);
                         cal.addCategory(Intent.CATEGORY_APP_CALENDAR);
-                        safeStart(cal);break;
+                        launchWithAppLock(cal);break;
                     case "files":
                         Intent files=new Intent(Intent.ACTION_OPEN_DOCUMENT);
                         files.setType("*/*");files.addCategory(Intent.CATEGORY_OPENABLE);
-                        safeStart(files);break;
-                    case "weather": safeStart(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=weather"))); break;
+                        launchWithAppLock(files);break;
+                    case "weather": launchWithAppLock(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=weather"))); break;
                     case "music":
                         Intent app = getPackageManager().getLaunchIntentForPackage("com.spotify.music");
-                        if (app != null) safeStart(app);
-                        else safeStart(new Intent(Intent.ACTION_VIEW, Uri.parse("https://open.spotify.com")));
+                        if (app != null) launchWithAppLock(app);
+                        else launchWithAppLock(new Intent(Intent.ACTION_VIEW, Uri.parse("https://open.spotify.com")));
                         break;
                     case "assistant":
-                        safeStart(new Intent(Intent.ACTION_VIEW, Uri.parse("https://26nwinters.github.io/mek-ai/")));
+                        launchWithAppLock(new Intent(Intent.ACTION_VIEW, Uri.parse("https://26nwinters.github.io/mek-ai/")));
                         break;
                     case "settings": safeStart(new Intent(Settings.ACTION_SETTINGS)); break;
                     case "wifi": safeStart(new Intent(Settings.ACTION_WIFI_SETTINGS)); break;
