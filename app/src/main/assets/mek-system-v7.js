@@ -142,14 +142,16 @@ function appLockView(){
  if(S.lockLoading)return intro+'<div class="sys-empty"><b>READING INSTALLED APPS</b><p>Building your private app-lock list.</p></div>';
  if(!catalog)return intro+'<div class="sys-empty"><b>ANDROID DEVICE REQUIRED</b><p>App Lock needs the installed MEK-AI Android app.</p></div>';
  const unavailable=!catalog.available;
- const apps=catalog.apps.filter(a=>(a.name+' '+a.pkg).toLowerCase().includes(S.lockQuery.toLowerCase()));
+ const matches=catalog.apps.filter(a=>(a.name+' '+a.pkg).toLowerCase().includes(S.lockQuery.toLowerCase()));
+ const apps=matches.slice(0,80); // Keep WebView rendering bounded on phones with many apps.
  return intro+
   (unavailable?'<div class="sys-empty"><b>STRONG BIOMETRIC NOT READY</b><p>Enroll a fingerprint or another Android strong biometric in system settings. App Lock cannot be enabled until Android confirms one is available.</p><button data-sys-tile="security">OPEN ANDROID SECURITY SETTINGS</button></div>':
     '<p class="sys-fineprint">'+catalog.apps.filter(a=>a.locked).length+' app(s) selected. Each new launch from MEK-AI asks again.</p>')+
   '<div class="sys-search"><span>⌕</span><input type="search" data-sys-lock-search placeholder="Find an app to lock" aria-label="Search apps for locking" value="'+escape(S.lockQuery)+'"></div>'+
   '<div class="sys-lock-list">'+(apps.length?apps.map(app=>
     '<label class="sys-lock-app"><span><b>'+escape(app.name)+'</b><small>'+escape(app.pkg)+'</small></span><input type="checkbox" data-sys-app-lock="'+escape(app.pkg)+'" aria-label="Lock '+escape(app.name)+'" '+(app.locked?'checked':'')+' '+(unavailable?'disabled':'')+'></label>'
-   ).join(''):'<p class="sys-fineprint">No matching installed apps.</p>')+'</div>'+
+   ).join(''):'<p class="sys-fineprint">No matching installed apps.</p>')+'</div>'+ 
+  (matches.length>apps.length?'<p class="sys-fineprint">Showing '+apps.length+' of '+matches.length+' matching apps. Refine the search to find the rest.</p>':'')+
   '<div class="sys-section-tail"><button type="button" data-sys-reload-app-lock>REFRESH APPLICATIONS ↻</button></div>';
 }
 function prefSwitch(key,label,hint){return '<label class="sys-pref"><span><b>'+label+'</b><small>'+hint+'</small></span><input type="checkbox" data-sys-pref="'+key+'" '+(prefs[key]?'checked':'')+' aria-label="'+label+'"></label>';}
