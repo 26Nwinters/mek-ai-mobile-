@@ -1,12 +1,12 @@
 /* MEK-AI Mobile 0.7.0 — interactive System Experience, NOT an Android SystemUI replacement. */
 (function(){
 'use strict';
-const VERSION='0.7.5', KEY='mek_system_v7';
+const VERSION='0.7.6', KEY='mek_system_v7';
 const $=id=>document.getElementById(id);
 const DEFAULTS={accent:'amber',compact:false,clock24:false,reduceMotion:false,privateNotifications:true,nav:'gestures',character:true,lockNotifications:true,brightness:65,brightnessOverride:false};
 let prefs={...DEFAULTS};
 try{prefs={...DEFAULTS,...JSON.parse(localStorage.getItem(KEY)||'{}')};}catch(e){}
-const S={view:'closed',previous:[],expanded:false,notice:'',notifications:[],unlocked:false,query:'',lastRefresh:0};
+const S={view:'closed',previous:[],expanded:false,notice:'',notifications:[],unlocked:false,query:'',lastRefresh:0,lockCatalog:null,lockLoading:false,lockQuery:''};
 const safe=(s,n=150)=>String(s==null?'':s).slice(0,n);
 function escape(s){return safe(s,400).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function native(){return window.MEK||null;}
@@ -18,7 +18,12 @@ function battery(){try{const v=JSON.parse(invoke('battery')||'{}');return Number
 function status(){const p=battery();return '<span>✦ MEK-AI / '+VERSION+'</span><span>'+time()+'　'+(p===null?'▣':p+'%')+'</span>';}
 function icon(name){return window.Mek?.systemIcon?.(name)||'◈';}
 function panelTitle(kicker,title){return '<div class="sys-heading"><button type="button" data-sys-back aria-label="Back">‹</button><div><small>'+kicker+'</small><h2>'+title+'</h2></div><button type="button" data-sys-home aria-label="Return to Home">⌂</button></div>';}
-function navigate(view,push=true){if(push&&S.view!=='closed'&&S.view!==view)S.previous.push(S.view);S.view=view;S.query='';refreshNative();draw();}
+function navigate(view,push=true){
+ if(push&&S.view!=='closed'&&S.view!==view)S.previous.push(S.view);
+ S.view=view;S.query='';
+ if(view==='category:security')requestAppLockCatalog();
+ refreshNative();draw();
+}
 function open(view){if(window.Mek?.edit)window.Mek.exitEdit();if(window.Mek?.activeFolder)window.Mek.closeFolder();if(window.Mek?.sheet)window.Mek.closeSheet();S.previous=[];navigate(view,false);}
 function close(){S.view='closed';S.previous=[];S.expanded=false;draw();}
 function back(){if(S.view==='closed'){return false;}if(S.expanded&&S.view==='shade'){S.expanded=false;draw();return true;}if(S.previous.length){navigate(S.previous.pop(),false);return true;}close();return true;}
@@ -122,6 +127,31 @@ const SETTINGS=[
  {id:'assistant',title:'MEK-AI companion',sub:'Robot, voice assistant and home controls',i:'assistant'},
  {id:'about',title:'About MEK-AI',sub:'Prototype capabilities and system limits',i:'about'}
 ];
+function requestAppLockCatalog(){
+ S.lockLoading=true;
+ const api=native();
+ if(!api||typeof api.requestAppLockCatalog!=='function'){
+   S.lockLoading=false;S.lockCatalog=null;return;
+ }
+ invoke('requestAppLockCatalog');
+}
+function appLockView(){
+ const catalog=S.lockCatalog;
+ const intro='<div class="sys-section-label">FINGERPRINT APP LOCK</div>'+
+  '<p class="sys-fineprint">Require Android strong biometric authentication before launching selected apps from MEK-AI. Removing a lock also requires authentication. Other Android entry points, notifications and recent apps are not protected by this launcher-only feature.</p>';
+ if(S.lockLoading)return intro+'<div class="sys-empty"><b>READING INSTALLED APPS</b><p>Building your private app-lock list.</p></div>';
+ if(!catalog)return intro+'<div class="sys-empty"><b>ANDROID DEVICE REQUIRED</b><p>App Lock needs the installed MEK-AI Android app.</p></div>';
+ const unavailable=!catalog.available;
+ const apps=catalog.apps.filter(a=>(a.name+' '+a.pkg).toLowerCase().includes(S.lockQuery.toLowerCase()));
+ return intro+
+  (unavailable?'<div class="sys-empty"><b>STRONG BIOMETRIC NOT READY</b><p>Enroll a fingerprint or another Android strong biometric in system settings. App Lock cannot be enabled until Android confirms one is available.</p><button data-sys-tile="security">OPEN ANDROID SECURITY SETTINGS</button></div>':
+    '<p class="sys-fineprint">'+catalog.apps.filter(a=>a.locked).length+' app(s) selected. Each new launch from MEK-AI asks again.</p>')+
+  '<div class="sys-search"><span>⌕</span><input type="search" data-sys-lock-search placeholder="Find an app to lock" aria-label="Search apps for locking" value="'+escape(S.lockQuery)+'"></div>'+
+  '<div class="sys-lock-list">'+(apps.length?apps.map(app=>
+    '<label class="sys-lock-app"><span><b>'+escape(app.name)+'</b><small>'+escape(app.pkg)+'</small></span><input type="checkbox" data-sys-app-lock="'+escape(app.pkg)+'" aria-label="Lock '+escape(app.name)+'" '+(app.locked?'checked':'')+' '+(unavailable?'disabled':'')+'></label>'
+   ).join(''):'<p class="sys-fineprint">No matching installed apps.</p>')+'</div>'+
+  '<div class="sys-section-tail"><button type="button" data-sys-reload-app-lock>REFRESH APPLICATIONS ↻</button></div>';
+}
 function prefSwitch(key,label,hint){return '<label class="sys-pref"><span><b>'+label+'</b><small>'+hint+'</small></span><input type="checkbox" data-sys-pref="'+key+'" '+(prefs[key]?'checked':'')+' aria-label="'+label+'"></label>';}
 function action(label,desc,kind){return '<button class="sys-settings-action" data-sys-tile="'+kind+'"><span><b>'+label+'</b><small>'+desc+'</small></span><span>↗</span></button>';}
 function settingView(){
@@ -154,7 +184,7 @@ function categoryView(){
  if(id==='navigation')content='<div class="sys-section-label">MEK-AI PROTOTYPE NAVIGATION</div>'+
  '<div class="sys-choice-row"><button data-sys-nav="gestures" class="'+(prefs.nav==='gestures'?'selected':'')+'">GESTURE BAR</button><button data-sys-nav="buttons" class="'+(prefs.nav==='buttons'?'selected':'')+'">3 BUTTONS</button></div>'+
  '<p class="sys-fineprint">This setting changes only the MEK-AI prototype footer; Android\'s system navigation remains unchanged.</p>';
- if(id==='security')content='<div class="sys-empty"><b>SECURE UNLOCK STAYS WITH ANDROID</b><p>MEK-AI does not ask you to create or enter a real PIN. Use your system lock screen for actual device security.</p></div>'+
+ if(id==='security')content=appLockView()+'<div class="sys-empty"><b>SECURE PHONE UNLOCK STAYS WITH ANDROID</b><p>App Lock is not a replacement for your Android device lock screen.</p></div>'+
  action('Android security settings','Biometrics, PIN and device lock','security')+
  action('Try lock-screen preview','Show the simulated MEK-AI lock screen','lock-view');
  if(id==='device')content=action('Android Settings','Open the real device configuration','settings-native')+
@@ -211,6 +241,7 @@ function consume(event){
  if(btn?.hasAttribute('data-sys-back')){event.stopPropagation();back();return;}
  if(btn?.hasAttribute('data-sys-unlock')){event.stopPropagation();close();return;}
  if(btn?.hasAttribute('data-sys-refresh')){refreshNative();draw();return;}
+  if(btn?.hasAttribute('data-sys-reload-app-lock')){requestAppLockCatalog();draw();return;}
  if(btn?.hasAttribute('data-sys-expand')){S.expanded=!S.expanded;draw();return;}
  if(btn?.hasAttribute('data-sys-view')){const dest=btn.dataset.sysView;event.stopPropagation();navigate(dest);return;}
  if(btn?.hasAttribute('data-sys-category')){navigate('category:'+btn.dataset.sysCategory);return;}
@@ -230,6 +261,13 @@ function install(){
  document.addEventListener('click',e=>{const btn=e.target.closest('[data-sys-open]');if(btn&&!root.contains(btn))open(btn.dataset.sysOpen);});
  root.addEventListener('click',consume);
  root.addEventListener('change',e=>{
+   if(e.target.hasAttribute('data-sys-app-lock')){
+     const pkg=e.target.dataset.sysAppLock;
+     if(!/^[a-zA-Z0-9_.]{3,180}$/.test(pkg))return;
+     e.target.disabled=true;
+     invoke('setAppLock',pkg,!!e.target.checked);
+     return;
+   }
    if(e.target.dataset.sysPref){const key=e.target.dataset.sysPref;if(Object.prototype.hasOwnProperty.call(DEFAULTS,key)){prefs[key]=!!e.target.checked;persist();draw();}}
  });
  root.addEventListener('input',e=>{
@@ -242,6 +280,7 @@ function install(){
      return;
    }
    if(e.target.hasAttribute('data-sys-search')){S.query=e.target.value;const pos=e.target.selectionStart;draw();const input=root.querySelector('[data-sys-search]');if(input){input.focus();input.setSelectionRange(pos,pos);}return;}
+   if(e.target.hasAttribute('data-sys-lock-search')){S.lockQuery=e.target.value;const pos=e.target.selectionStart;draw();const input=root.querySelector('[data-sys-lock-search]');if(input){input.focus();input.setSelectionRange(pos,pos);}return;}
  });
  // Existing launcher gesture controller listens on document; stop propagation of
  // covered-area pointer/touch events so dragging a panel never moves Home icons.
@@ -285,6 +324,27 @@ function install(){
  // Android's actual Back button already delegates to window.goBackInLauncher.
  const oldBack=window.goBackInLauncher;window.goBackInLauncher=()=>back()||(typeof oldBack==='function'&&oldBack());
  window.mekSystemRefresh=()=>{if(S.view!=='closed'){S.lastRefresh=0;updateLive();}};
+ window.mekAppLockCatalogReady=payload=>{
+   try{
+     const data=JSON.parse(payload);
+     const apps=(Array.isArray(data.apps)?data.apps:[]).filter(a=>
+       typeof a.name==='string'&&typeof a.pkg==='string'&&/^[a-zA-Z0-9_.]{3,180}$/.test(a.pkg))
+       .map(a=>({name:a.name.slice(0,100),pkg:a.pkg,locked:a.locked===true}))
+       .sort((a,b)=>a.name.localeCompare(b.name));
+     S.lockCatalog={available:data.available===true,apps};
+   }catch(e){S.lockCatalog=null;}
+   S.lockLoading=false;
+   if(S.view==='category:security')draw();
+ };
+ window.mekAppLockStatus=(pkg,status)=>{
+   if(S.lockCatalog&&typeof pkg==='string'){
+     const app=S.lockCatalog.apps.find(a=>a.pkg===pkg);
+     if(app&&(status==='enabled'||status==='disabled'))app.locked=status==='enabled';
+   }
+   if(status==='cancelled')toast('APP LOCK CHANGE CANCELLED');
+   else if(status==='unavailable')toast('FINGERPRINT UNAVAILABLE · CHECK ANDROID SECURITY SETTINGS');
+   else if(S.view==='category:security')draw();
+ };
  // Respect Samsung's current brightness unless the user explicitly opted in.
  if(prefs.brightnessOverride)invoke('setAppBrightness',prefs.brightness);
  else invoke('clearAppBrightness');
