@@ -5,7 +5,7 @@ This is an **in-place** update (Android versionCode 23) to the same MEK-AI Home 
 ## App Lock
 
 - Open **SYSTEM > Settings > Security & privacy** to choose installed apps. Search the list, then check the apps to protect.
-- When those apps are launched from MEK-AI Home, the dock, folder, drawer or covered shortcuts, Android asks for an enrolled **strong biometric** (on supported Galaxy phones, usually a fingerprint) before launching. The prompt is native Android, not a mock PIN screen. Every new launch requires another check.
+- When those apps are launched from MEK-AI Home, the dock, folder, drawer, covered shortcuts or MEK-AI's own notification inbox, Android asks for an enrolled **strong biometric** (on supported Galaxy phones, usually a fingerprint) before launching. The prompt is native Android, not a mock PIN screen. Every new launch requires another check.
 - Disabling an existing app lock also requires biometric authentication. Cancelled/failed authentication never opens the app or turns protection off.
 - If no strong biometric is enrolled or the sensor is unavailable, App Lock cannot be enabled. Already protected apps stay blocked through the launcher until a strong biometric is available again.
 - This is **launcher-level protection only**, not a system-wide lock. Opening apps through Settings, Android's Recents, notifications, other launchers, or external app links may bypass it. Do not use it as the sole control for sensitive data. Android chooses which enrolled Class 3 biometric modality to show, so a device with strong face authentication may use that instead of a fingerprint.
