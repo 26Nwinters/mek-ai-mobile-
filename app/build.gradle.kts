@@ -12,8 +12,8 @@ android {
         applicationId = "com.mekai.mobile"
         minSdk = 31
         targetSdk = 36
-        versionCode = 22
-        versionName = "0.7.5"
+        versionCode = 23
+        versionName = "0.7.6"
     }
     signingConfigs {
         create("mekaiPermanent") {
