@@ -49,6 +49,17 @@ public class MekNotificationListener extends NotificationListenerService {
         return result;
     }
     private static String truncate(String s,int max){return s.length()>max?s.substring(0,max):s;}
+    // Resolve the posting package before MEK opens an inbox notification.
+    // This is not an OS-wide notification interception mechanism.
+    static String packageForKey(String key) {
+        MekNotificationListener listener=active;
+        if(listener==null||key==null)return null;
+        try {
+            for(StatusBarNotification entry:listener.getActiveNotifications())
+                if(entry.getKey().equals(key))return entry.getPackageName();
+        }catch(Exception ignored){}
+        return null;
+    }
     static void open(String key){
         MekNotificationListener listener=active;
         if(listener==null||key==null)return;
