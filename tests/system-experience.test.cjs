@@ -42,7 +42,7 @@ test('v0.7.4 prototype is bundled and loaded after the regular launcher',()=>{
  assert.match(html,/mek-system-v7\.js/);
  assert.ok(html.indexOf('launcher-v5-gestures.js')<html.indexOf('mek-system-v7.js'));
  const gradle=fs.readFileSync(path.join(root,'app/build.gradle.kts'),'utf8');
- assert.ok(gradle.includes('versionName = "0.7.5"'));
+ assert.ok(gradle.includes('versionName = "0.7.6"'));
 });
 test('shade opens from Home and closing restores native Android widgets',()=>{
  const {w,actions,root}=prototype();
@@ -231,5 +231,47 @@ test('v0.7.3 Android resume retains an open inbox and its scroll position',()=>{
  assert.equal(root.querySelector('.sys-content'),scroller);
  assert.equal(root.querySelector('.sys-notification'),item);
  assert.equal(scroller.scrollTop,98);
+ domClose(w);
+});
+
+test('v0.7.6 lets users select protected apps through the native settings bridge',()=>{
+ const {w,root}=prototype(),changes=[],requests=[];
+ w.MEK.requestAppLockCatalog=()=>requests.push('apps');
+ w.MEK.setAppLock=(pkg,value)=>changes.push({pkg,value});
+ w.MekSystem.open('settings');
+ tap(w,'[data-sys-category="security"]');
+ assert.deepEqual(requests,['apps']);
+ assert.match(root.textContent,/READING INSTALLED APPS/);
+ w.mekAppLockCatalogReady(JSON.stringify({available:true,apps:[
+   {name:'Camera',pkg:'com.example.camera',locked:false},
+   {name:'Photos',pkg:'com.example.photos',locked:true}
+ ]}));
+ assert.match(root.textContent,/1 app\(s\) selected/);
+ const camera=root.querySelector('[data-sys-app-lock="com.example.camera"]');
+ assert.ok(camera);camera.click();
+ assert.deepEqual(changes,[{pkg:'com.example.camera',value:true}]);
+ assert.equal(camera.disabled,true);
+ w.mekAppLockStatus('com.example.camera','enabled');
+ assert.equal(root.querySelector('[data-sys-app-lock="com.example.camera"]').checked,true);
+ const photos=root.querySelector('[data-sys-app-lock="com.example.photos"]');
+ photos.click();
+ assert.deepEqual(changes.at(-1),{pkg:'com.example.photos',value:false});
+ w.mekAppLockStatus('com.example.photos','cancelled');
+ assert.equal(root.querySelector('[data-sys-app-lock="com.example.photos"]').checked,true,'cancelling fingerprint must keep the app protected');
+ tap(w,'[data-sys-reload-app-lock]');
+ assert.equal(requests.length,2);
+ domClose(w);
+});
+test('v0.7.6 disables app lock setup without strong biometrics and escapes app labels',()=>{
+ const {w,root}=prototype();
+ w.MEK.requestAppLockCatalog=()=>{};
+ w.MekSystem.open('settings');tap(w,'[data-sys-category="security"]');
+ w.mekAppLockCatalogReady(JSON.stringify({available:false,apps:[
+   {name:'<img src=x onerror=alert(1)>',pkg:'com.example.suspicious',locked:false}
+ ]}));
+ assert.match(root.textContent,/STRONG BIOMETRIC NOT READY/);
+ assert.equal(root.querySelector('[data-sys-app-lock]').disabled,true);
+ assert.equal(root.querySelector('.sys-lock-app img'),null,'package labels must not be interpreted as HTML');
+ assert.match(root.textContent,/Other Android entry points/);
  domClose(w);
 });
