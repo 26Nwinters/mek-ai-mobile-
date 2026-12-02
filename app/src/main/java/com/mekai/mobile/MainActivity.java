@@ -873,7 +873,19 @@ public class MainActivity extends Activity {
         }
         @JavascriptInterface public void openNotification(String key){
             if(!notificationAccessGranted()||key==null||key.length()>500)return;
-            runOnUiThread(()->MekNotificationListener.open(key));
+            runOnUiThread(()->{
+                String pkg=MekNotificationListener.packageForKey(key);
+                if(packageLocked(pkg)){
+                    if(!biometricsReady()){
+                        android.widget.Toast.makeText(MainActivity.this,
+                            "A strong biometric is required to open this notification",
+                            android.widget.Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    requireBiometric("Unlock "+appLabel(pkg),
+                        ()->MekNotificationListener.open(key),()->{});
+                }else MekNotificationListener.open(key);
+            });
         }
         @JavascriptInterface public void dismissNotification(String key){
             if(!notificationAccessGranted()||key==null||key.length()>500)return;
