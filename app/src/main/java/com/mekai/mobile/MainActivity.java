@@ -1106,8 +1106,8 @@ public class MainActivity extends Activity {
                 Intent query = new Intent(Intent.ACTION_MAIN);
                 query.addCategory(Intent.CATEGORY_LAUNCHER);
                 List<ResolveInfo> infos = pm.queryIntentActivities(query, 0);
-                Collections.sort(infos, Comparator.comparing(item ->
-                    item.loadLabel(pm).toString().toLowerCase()));
+                // Sort once after deduplication in the launcher JavaScript.
+                // Avoid repeated PackageManager label lookups in a comparator.
                 java.util.HashSet<String> seen = new java.util.HashSet<>();
                 for (ResolveInfo info: infos) {
                     if (info.activityInfo == null) continue;
