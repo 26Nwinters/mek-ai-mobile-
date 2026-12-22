@@ -289,7 +289,6 @@ const Mek={
   refreshApps(force=false){
     if(this.appsLoading)return;
     if(this.appsLoaded&&!force)return;
-    if(this.appsLoaded&&!force&&Date.now()-this.lastAppsRequest<25000)return;
     this.appsLoading=true;this.lastAppsRequest=Date.now();
     const native=this.native();
     try{
@@ -333,7 +332,8 @@ const Mek={
     return items.filter(a=>(a.label||a.name||'').toLowerCase().includes(needle));
   },
   render(){
-    this.renderHome();this.renderDock();this.renderPageDots();this.renderSettings();
+    this.renderHome();this.renderDock();this.renderPageDots();
+    if(this.view==='settings')this.renderSettings();
     if(this.view==='drawer')this.renderDrawer();
     if(this.activeFolder)this.renderFolder();
     this.scheduleWidgetSync();
@@ -659,7 +659,10 @@ const Mek={
   },
   scheduleIconDrain(delay=24){
     if(this.iconDrainTimer&&delay!==24)return;
-    if(this.iconDrainTimer&&delay===24)clearTimeout(this.iconDrainTimer);
+    // Keep the first near-term drain rather than restarting it for every tile.
+    if(this.iconDrainTimer&&this.iconDrainDelay===24)return;
+    if(this.iconDrainTimer)clearTimeout(this.iconDrainTimer);
+    this.iconDrainDelay=delay;
     this.iconDrainTimer=setTimeout(()=>{
       this.iconDrainTimer=null;this.processIcons();
     },delay);
