@@ -332,8 +332,7 @@ const Mek={
     return items.filter(a=>(a.label||a.name||'').toLowerCase().includes(needle));
   },
   render(){
-    this.renderHome();this.renderDock();this.renderPageDots();
-    if(this.view==='settings')this.renderSettings();
+    this.renderHome();this.renderDock();this.renderPageDots();this.renderSettings();
     if(this.view==='drawer')this.renderDrawer();
     if(this.activeFolder)this.renderFolder();
     this.scheduleWidgetSync();
